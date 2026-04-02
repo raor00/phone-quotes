@@ -615,7 +615,7 @@ export function QuotationWizard({
               {stepKey === 'capacidad' && (
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>Capacidad de memoria</Label>
-                  <div className='grid grid-cols-3 gap-2'>
+                  <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
                     {gbOptions.map((value) => {
                       const option = String(value)
                       return (
@@ -651,7 +651,7 @@ export function QuotationWizard({
               {stepKey === 'face_id' && (
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Face ID funciona correctamente?</Label>
-                  <div className='flex gap-2'>
+                  <div className='grid grid-cols-2 gap-2'>
                     <Button type='button' variant={faceIdFunciona === true ? 'default' : 'outline'} onClick={() => setFaceIdFunciona(true)}>Sí</Button>
                     <Button type='button' variant={faceIdFunciona === false ? 'destructive' : 'outline'} onClick={() => setFaceIdFunciona(false)}>No</Button>
                   </div>
@@ -661,7 +661,7 @@ export function QuotationWizard({
               {stepKey === 'pantalla' && (
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Pantalla funciona y está en buen estado?</Label>
-                  <div className='flex gap-2'>
+                  <div className='grid grid-cols-2 gap-2'>
                     <Button type='button' variant={pantallaFunciona === true ? 'default' : 'outline'} onClick={() => setPantallaFunciona(true)}>Sí</Button>
                     <Button type='button' variant={pantallaFunciona === false ? 'destructive' : 'outline'} onClick={() => setPantallaFunciona(false)}>No</Button>
                   </div>
@@ -671,7 +671,7 @@ export function QuotationWizard({
               {stepKey === 'historial_piezas' && (
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Tiene historial de pieza cambiada?</Label>
-                  <div className='flex gap-2'>
+                  <div className='grid grid-cols-2 gap-2'>
                     <Button type='button' variant={historialPiezaCambiada === true ? 'default' : 'outline'} onClick={() => setHistorialPiezaCambiada(true)}>Sí</Button>
                     <Button type='button' variant={historialPiezaCambiada === false ? 'secondary' : 'outline'} onClick={() => setHistorialPiezaCambiada(false)}>No</Button>
                   </div>
@@ -681,7 +681,7 @@ export function QuotationWizard({
               {stepKey === 'pantalla_cambiada' && (
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Tiene pantalla cambiada?</Label>
-                  <div className='flex gap-2'>
+                  <div className='grid grid-cols-2 gap-2'>
                     <Button type='button' variant={pantallaCambiada === true ? 'default' : 'outline'} onClick={() => setPantallaCambiada(true)}>Sí</Button>
                     <Button type='button' variant={pantallaCambiada === false ? 'secondary' : 'outline'} onClick={() => setPantallaCambiada(false)}>No</Button>
                   </div>
@@ -704,7 +704,7 @@ export function QuotationWizard({
               {stepKey === 'caja_original' && (
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Posee caja original?</Label>
-                  <div className='flex gap-2'>
+                  <div className='grid grid-cols-2 gap-2'>
                     <Button type='button' variant={cajaOriginal === true ? 'default' : 'outline'} onClick={() => setCajaOriginal(true)}>Sí</Button>
                     <Button type='button' variant={cajaOriginal === false ? 'secondary' : 'outline'} onClick={() => setCajaOriginal(false)}>No</Button>
                   </div>
@@ -747,7 +747,7 @@ export function QuotationWizard({
               />
             </div>
             <div className='mt-2 rounded-xl border border-white/45 bg-black/20 p-2 shadow-sm backdrop-blur-md'>
-              <div className='flex items-center justify-between gap-2'>
+              <div className='flex items-start justify-between gap-2'>
                 <div className='min-w-0'>
                   <div className='flex items-center gap-1.5'>
                     <Icon className='h-3.5 w-3.5 text-white' />
@@ -755,7 +755,7 @@ export function QuotationWizard({
                   </div>
                   {renderStepMicroVisual(stepKey, gb, bateria)}
                 </div>
-                <PhoneBackSketch model={modelo} className='w-24 shrink-0 bg-white/15' />
+                <PhoneBackSketch model={modelo} className='hidden w-24 shrink-0 bg-white/15 sm:block' />
               </div>
               <p className='mt-1 text-[11px] text-white/80'>Referencia: {modelo || 'equipo'}.</p>
             </div>
@@ -786,21 +786,21 @@ export function QuotationWizard({
 
         <div
           className={cn(
-            'relative z-10 flex items-center justify-between gap-2',
+            'relative z-10 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between',
             mobileFullscreen
               ? 'sticky bottom-0 -mx-3 border-t border-border/60 bg-background/95 px-3 py-2 backdrop-blur-sm md:static md:mx-0 md:border-0 md:bg-transparent md:px-0 md:py-0 md:backdrop-blur-0'
               : ''
           )}
         >
-          <Button type='button' variant='outline' className='rounded-xl' disabled={step === 0} onClick={goPrev}>
+          <Button type='button' variant='outline' className='rounded-xl w-full sm:w-auto' disabled={step === 0} onClick={goPrev}>
             Anterior
           </Button>
           {step < stepOrder.length - 1 ? (
-            <Button type='button' className='rounded-xl' disabled={!canGoNext} onClick={goNext}>
+            <Button type='button' className='rounded-xl w-full sm:w-auto' disabled={!canGoNext} onClick={goNext}>
               Siguiente
             </Button>
           ) : (
-            <Button type='button' className='rounded-xl' disabled={!canGoNext} onClick={handleFinish}>
+            <Button type='button' className='rounded-xl w-full sm:w-auto' disabled={!canGoNext} onClick={handleFinish}>
               Aplicar al cálculo
             </Button>
           )}

@@ -472,29 +472,37 @@ export default function QuotesPage() {
   }
 
   return (
-    <div className='min-h-screen liquid-bg'>
+    <div className='min-h-screen liquid-bg overflow-x-hidden'>
       <Sidebar />
       <Toaster position='top-right' closeButton />
-      <main className='pt-20 px-4 pb-8 lg:ml-64 lg:px-8 lg:pb-8 lg:pt-8 space-y-6'>
-        <div className='min-w-0'>
-          <h1 className='text-2xl lg:text-3xl font-bold text-foreground'>Quotes</h1>
-          <p className='text-muted-foreground mt-1 text-sm lg:text-base'>
-            Valora equipos recibidos y genera formato de cotizacion imprimible.
-          </p>
+      <main className='mx-auto w-full max-w-7xl pt-6 px-4 pb-8 lg:px-8 lg:pb-8 space-y-6 overflow-x-hidden'>
+        <div className='min-w-0 rounded-3xl border border-border/50 bg-white/80 p-5 shadow-soft backdrop-blur sm:p-6'>
+          <div className='flex flex-col gap-3 md:flex-row md:items-end md:justify-between'>
+            <div>
+              <h1 className='text-2xl lg:text-3xl font-bold text-foreground'>Quotes</h1>
+              <p className='text-muted-foreground mt-1 text-sm lg:text-base'>
+                Valora equipos recibidos y genera formato de cotizacion imprimible.
+              </p>
+            </div>
+            <div className='grid grid-cols-2 gap-2 text-xs sm:flex sm:flex-wrap'>
+              <span className='rounded-full bg-blue-50 px-3 py-2 font-medium text-blue-700'>Modo social</span>
+              <span className='rounded-full bg-emerald-50 px-3 py-2 font-medium text-emerald-700'>Wizard en vivo</span>
+              <span className='rounded-full bg-violet-50 px-3 py-2 font-medium text-violet-700'>Aprendizaje local</span>
+            </div>
+          </div>
         </div>
-
         <section className='liquid-chart rounded-2xl p-4 sm:p-6 space-y-5'>
-          <div className='flex flex-wrap gap-2'>
-            <Button type='button' variant={mode === 'manual' ? 'default' : 'outline'} className='rounded-xl' onClick={() => setMode('manual')}>
+          <div className='grid grid-cols-1 gap-2 sm:flex sm:flex-wrap'>
+            <Button type='button' variant={mode === 'manual' ? 'default' : 'outline'} className='rounded-xl w-full sm:w-auto' onClick={() => setMode('manual')}>
               Formulario Manual
             </Button>
-            <Button type='button' variant={mode === 'social' ? 'default' : 'outline'} className='rounded-xl' onClick={() => setMode('social')}>
+            <Button type='button' variant={mode === 'social' ? 'default' : 'outline'} className='rounded-xl w-full sm:w-auto' onClick={() => setMode('social')}>
               Pegar Formulario de Redes
             </Button>
             <Button
               type='button'
               variant={mode === 'wizard' ? 'default' : 'outline'}
-              className='rounded-xl'
+              className='rounded-xl w-full sm:w-auto'
               onClick={() => {
                 setMode('wizard')
                 setWizardFullscreen(true)
@@ -515,7 +523,7 @@ export default function QuotesPage() {
                 placeholder='Pega aqui el mensaje del cliente con modelo, GB, bateria, Face ID, etc.'
               />
               <div className='flex flex-wrap gap-2'>
-                <Button type='button' className='rounded-xl' onClick={handleAnalyzeSocial} disabled={socialLoading}>
+                <Button type='button' className='rounded-xl w-full sm:w-auto' onClick={handleAnalyzeSocial} disabled={socialLoading}>
                   {socialLoading ? <Loader2 className='h-4 w-4 mr-2 animate-spin' /> : <WandSparkles className='h-4 w-4 mr-2' />}
                   Analizar formulario
                 </Button>
