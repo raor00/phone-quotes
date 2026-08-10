@@ -4,11 +4,9 @@ import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import { Sidebar } from '@/components/erp/sidebar'
 import { Toaster } from '@/components/ui/sonner'
-import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/lib/auth-context'
 import { useStore } from '@/lib/store-context'
-import { getLocalDateString, normalizeStoreName } from '@/lib/utils'
-import type { Quotation, QuotationRule, QuotationImageAsset } from '@/lib/types'
+import { getLocalDateString } from '@/lib/utils'
 import {
   quotationDefaultSalePrice,
   quotationDefaultReceivePrice,
@@ -17,28 +15,31 @@ import {
   type QuotationFaults,
 } from '@/lib/quotation-utils'
 import { printQuotation } from '@/lib/quotation-template'
-import { calculateQuotationWithRules, type QuotationAnswers } from '@/lib/quotation-engine'
+import type { QuotationAnswers } from '@/lib/quotation-engine'
 import { QuotationWizard } from '@/components/erp/quotation-wizard'
-import { analyzeSocialQuotation, createSocialAnalysisCacheKey } from '@/lib/social-quotation'
+import { createSocialAnalysisCacheKey } from '@/lib/social-quotation'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Loader2, Printer, WandSparkles } from 'lucide-react'
+import { quotationApi } from '@/lib/api/quotation-client'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { FileText, Loader2, Printer, WandSparkles } from 'lucide-react'
+  listQuotationImageAssetsResponseSchema,
+  listQuotationsResponseSchema,
+  type ParseSocialResponse,
+  type QuotationEngineResultDto,
+  type QuotationImageAssetDto,
+  type QuotationRecordDto,
+} from '@/lib/api/contracts'
+import { ApiErrorBoundary } from '@/components/quotes/api-error-boundary'
+import { ModeSwitcher, type QuotationMode } from '@/components/quotes/mode-switcher'
+import { RecentQuotations } from '@/components/quotes/recent-quotations'
+import { createWizardAssetLookupKey } from '@/lib/quotation-wizard/assets'
 
 const gbOptions = [64, 128, 256, 512, 1024]
-
-type QuotationMode = 'manual' | 'social' | 'wizard'
 
 const faultLabels: Array<{ key: keyof QuotationFaults; label: string }> = [
   { key: 'pantalla', label: 'Pantalla con falla' },
@@ -55,48 +56,27 @@ const faultLabels: Array<{ key: keyof QuotationFaults; label: string }> = [
 ]
 
 const fetchRecent = async () => {
-  const supabase = createClient()
-  const { data, error } = await supabase
-    .from('quotations')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(20)
-  if (error) throw error
-  return ((data ?? []) as unknown) as Quotation[]
-}
-
-const fetchQuotationRules = async () => {
-  const supabase = createClient()
-  const { data, error } = await supabase
-    .from('quotation_rules')
-    .select('*')
-    .eq('active', true)
-    .order('priority', { ascending: true })
-  if (error) return [] as QuotationRule[]
-  return ((data ?? []) as unknown) as QuotationRule[]
+  const response = await quotationApi.listRecent(20)
+  return listQuotationsResponseSchema.parse(response).quotations
 }
 
 const fetchQuotationImageAssets = async () => {
-  const supabase = createClient()
-  const { data, error } = await supabase
-    .from('quotation_image_assets')
-    .select('*')
-    .eq('active', true)
-  if (error) return [] as QuotationImageAsset[]
-  return ((data ?? []) as unknown) as QuotationImageAsset[]
-}
-
-function modelSlug(model: string) {
-  return model
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '')
+  const response = await quotationApi.listImageAssets().catch(() => ({ assets: [] }))
+  return listQuotationImageAssetsResponseSchema.parse(response).assets
 }
 
 const SOCIAL_CACHE_STORAGE_KEY = 'phone-quotes-social-analysis-cache-v1'
 const SOCIAL_RECENT_MODELS_KEY = 'phone-quotes-social-recent-models-v1'
 
-type SocialPreview = ReturnType<typeof analyzeSocialQuotation>
+type SocialPreview = ParseSocialResponse['parsed']
+
+const initialCalculation: QuotationEngineResultDto = {
+  perfectReceive: 0,
+  totalDeduction: 0,
+  receivePrice: 0,
+  score: 0,
+  breakdown: [],
+}
 
 function readSocialCache(): Record<string, SocialPreview> {
   if (typeof window === 'undefined') return {}
@@ -128,12 +108,32 @@ function pushRecentModel(model: string) {
   }
 }
 
+function readRecentLearnedModels() {
+  if (typeof window === 'undefined') return [] as string[]
+  try {
+    const raw = window.localStorage.getItem(SOCIAL_RECENT_MODELS_KEY)
+    return raw ? (JSON.parse(raw) as string[]) : []
+  } catch {
+    return []
+  }
+}
+
+function sanitizeQuotationAnswers(input: QuotationAnswers): QuotationAnswers {
+  const next: QuotationAnswers = {}
+  if (input.faceIdFunciona !== undefined) next.faceIdFunciona = input.faceIdFunciona
+  if (input.historialPiezaCambiada !== undefined) next.historialPiezaCambiada = input.historialPiezaCambiada
+  if (input.pantallaCambiada !== undefined) next.pantallaCambiada = input.pantallaCambiada
+  if (input.cajaOriginal !== undefined) next.cajaOriginal = input.cajaOriginal
+  if (input.detallesFisicos !== undefined) next.detallesFisicos = input.detallesFisicos
+  return next
+}
+
 export default function QuotesPage() {
   const { user } = useAuth()
   const { effectiveStore } = useStore()
   const [loadingSave, setLoadingSave] = useState(false)
   const [loadingRef, setLoadingRef] = useState(false)
-  const [mode, setMode] = useState<QuotationMode>('manual')
+  const [mode, setMode] = useState<QuotationMode>('wizard')
   const [wizardFullscreen, setWizardFullscreen] = useState(true)
   const [socialText, setSocialText] = useState('')
   const [socialWarnings, setSocialWarnings] = useState<string[]>([])
@@ -141,7 +141,11 @@ export default function QuotesPage() {
   const [socialLoading, setSocialLoading] = useState(false)
   const [socialPreview, setSocialPreview] = useState<SocialPreview | null>(null)
   const [socialCacheStatus, setSocialCacheStatus] = useState<string>('')
-  const [recentLearnedModels, setRecentLearnedModels] = useState<string[]>([])
+  const [saveFeedback, setSaveFeedback] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
+  const [recentLearnedModels, setRecentLearnedModels] = useState<string[]>(readRecentLearnedModels)
+  const [calcLoading, setCalcLoading] = useState(false)
+  const [calcError, setCalcError] = useState<string | null>(null)
+  const [calc, setCalc] = useState<QuotationEngineResultDto>(initialCalculation)
   const [quotationAnswers, setQuotationAnswers] = useState<QuotationAnswers>({
     cajaOriginal: null,
   })
@@ -161,67 +165,66 @@ export default function QuotesPage() {
   const [faults, setFaults] = useState<QuotationFaults>(defaultQuotationFaults)
 
   const { data: recent, mutate } = useSWR('quotations-recent', fetchRecent)
-  const { data: rulesData } = useSWR('quotations-rules', fetchQuotationRules)
   const { data: imageAssetsData } = useSWR('quotations-image-assets', fetchQuotationImageAssets)
 
   const imageAssetsMap = useMemo(() => {
     const map: Record<string, string> = {}
-    for (const asset of imageAssetsData ?? []) {
-      map[`${modelSlug(asset.model)}:${asset.question_key}`] = asset.asset_path
+    for (const asset of (imageAssetsData ?? []) as QuotationImageAssetDto[]) {
+      map[createWizardAssetLookupKey(asset.model, asset.question_key)] = asset.asset_path
     }
     return map
   }, [imageAssetsData])
 
   const salePrice = Number.parseFloat(formData.precio_venta_referencia) || 0
   const batteryPercent = Number.parseInt(formData.bateria || '0', 10) || 0
-  const calc = useMemo(
-    () =>
-      calculateQuotationWithRules({
-        model: formData.modelo,
-        salePrice,
-        batteryPercent,
-        faults,
-        answers: quotationAnswers,
-        rules: rulesData,
-      }),
-    [formData.modelo, salePrice, batteryPercent, faults, quotationAnswers, rulesData]
-  )
+  const hasCalculationInput = Boolean(formData.modelo) && salePrice > 0
+  const calcResult = hasCalculationInput ? calc : initialCalculation
+  const calcResultLoading = hasCalculationInput ? calcLoading : false
+  const calcResultError = hasCalculationInput ? calcError : null
+  const previewVisible = socialText.trim().length > 0 ? socialPreview : null
+  const cacheStatusVisible = socialText.trim().length > 0 ? socialCacheStatus : ''
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-    try {
-      const raw = window.localStorage.getItem(SOCIAL_RECENT_MODELS_KEY)
-      setRecentLearnedModels(raw ? (JSON.parse(raw) as string[]) : [])
-    } catch {
-      setRecentLearnedModels([])
-    }
-  }, [])
+    if (!formData.modelo || salePrice <= 0) return
 
-  useEffect(() => {
-    const trimmed = socialText.trim()
-    if (!trimmed) {
-      setSocialPreview(null)
-      setSocialCacheStatus('')
-      return
-    }
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      setCalcLoading(true)
+      setCalcError(null)
 
-    const timer = window.setTimeout(() => {
-      const cacheKey = createSocialAnalysisCacheKey(trimmed)
-      const cached = readSocialCache()[cacheKey]
-      if (cached) {
-        setSocialPreview(cached)
-        setSocialCacheStatus('Aprendizaje local reutilizado para acelerar el análisis.')
-        return
+      try {
+        const response = await quotationApi.calculate({
+          model: formData.modelo,
+          salePrice,
+          batteryPercent,
+          faults,
+          answers: quotationAnswers,
+          wizard: {
+            gb: formData.gb,
+            observaciones: formData.observaciones,
+            step: mode,
+          },
+        })
+
+        if (!controller.signal.aborted) {
+          setCalc(response.result)
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setCalcError(error instanceof Error ? error.message : 'No se pudo calcular la cotización')
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setCalcLoading(false)
+        }
       }
+    }, 250)
 
-      const result = analyzeSocialQuotation(trimmed)
-      writeSocialCache(cacheKey, result)
-      setSocialPreview(result)
-      setSocialCacheStatus('Análisis local preparado. Puedes aplicarlo al formulario al instante.')
-    }, 220)
-
-    return () => window.clearTimeout(timer)
-  }, [socialText])
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [batteryPercent, faults, formData.gb, formData.modelo, formData.observaciones, mode, quotationAnswers, salePrice])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -240,28 +243,15 @@ export default function QuotesPage() {
     if (!model) return
     setLoadingRef(true)
     try {
-      const supabase = createClient()
-      let query = supabase
-        .from('products')
-        .select('precio_venta, tienda')
-        .eq('modelo', model)
-        .limit(60)
+      const gb = Number.parseInt(formData.gb || '0', 10)
+      const response = await quotationApi.getReferencePrice(
+        Number.isFinite(gb) && gb > 0
+          ? { model, gb }
+          : { model }
+      )
 
-      if (user?.role === 'vendedor' && user.tienda_asignada) {
-        query = query.eq('tienda', user.tienda_asignada)
-      } else if (normalizeStoreName(effectiveStore) !== 'todas') {
-        query = query.eq('tienda', effectiveStore)
-      }
-
-      const { data, error } = await query
-      if (error) throw error
-
-      const prices = (data ?? [])
-        .map((p: { precio_venta: number }) => Number(p.precio_venta))
-        .filter((p: number) => Number.isFinite(p) && p > 0)
-
-      const avg = prices.length > 0
-        ? prices.reduce((acc: number, p: number) => acc + p, 0) / prices.length
+      const avg = typeof response.averagePrice === 'number'
+        ? response.averagePrice
         : quotationDefaultSalePrice[model] || 0
 
       setFormData((prev) => ({ ...prev, precio_venta_referencia: avg.toFixed(2) }))
@@ -284,15 +274,38 @@ export default function QuotesPage() {
     batteryPercent <= 100 &&
     salePrice > 0
 
+  const modeSwitchLocked = loadingSave || socialLoading
+
+  const handleModeChange = (nextMode: QuotationMode) => {
+    setMode(nextMode)
+    if (nextMode === 'wizard') {
+      setWizardFullscreen(true)
+      return
+    }
+    setWizardFullscreen(false)
+  }
+
   const handleAnalyzeSocial = async () => {
-    if (!socialText.trim()) {
+    const trimmed = socialText.trim()
+    if (!trimmed) {
       toast.error('Pega el formulario de redes antes de analizar')
       return
     }
 
     setSocialLoading(true)
     try {
-      const parsed = socialPreview ?? analyzeSocialQuotation(socialText)
+      const cacheKey = createSocialAnalysisCacheKey(trimmed)
+      const cached = readSocialCache()[cacheKey]
+      const parsed = cached ?? (await quotationApi.parseSocial({ text: trimmed })).parsed
+
+      if (cached) {
+        setSocialCacheStatus('Aprendizaje local reutilizado para acelerar el análisis.')
+      } else {
+        writeSocialCache(cacheKey, parsed)
+        setSocialCacheStatus('Análisis API completado y cacheado localmente para consultas repetidas.')
+      }
+
+      setSocialPreview(parsed)
       const fields = parsed.fields || {}
 
       setSocialWarnings(parsed.warnings || [])
@@ -315,25 +328,19 @@ export default function QuotesPage() {
             : prev.observaciones,
       }))
 
-      setQuotationAnswers((prev) => ({
-        ...prev,
-        faceIdFunciona:
-          typeof fields.faceIdFunciona === 'boolean' ? (fields.faceIdFunciona as boolean) : prev.faceIdFunciona,
-        historialPiezaCambiada:
-          typeof fields.historialPiezaCambiada === 'boolean'
-            ? (fields.historialPiezaCambiada as boolean)
-            : prev.historialPiezaCambiada,
-        pantallaCambiada:
-          typeof fields.pantallaCambiada === 'boolean'
-            ? (fields.pantallaCambiada as boolean)
-            : prev.pantallaCambiada,
-        cajaOriginal:
-          typeof fields.cajaOriginal === 'boolean' || fields.cajaOriginal === null
-            ? (fields.cajaOriginal as boolean | null)
-            : prev.cajaOriginal,
-        detallesFisicos:
-          typeof fields.detallesFisicos === 'string' ? (fields.detallesFisicos as string) : prev.detallesFisicos,
-      }))
+      setQuotationAnswers((prev) => {
+        const merged: QuotationAnswers = {
+          ...prev,
+        }
+
+        if (typeof fields.faceIdFunciona === 'boolean') merged.faceIdFunciona = fields.faceIdFunciona
+        if (typeof fields.historialPiezaCambiada === 'boolean') merged.historialPiezaCambiada = fields.historialPiezaCambiada
+        if (typeof fields.pantallaCambiada === 'boolean') merged.pantallaCambiada = fields.pantallaCambiada
+        if (typeof fields.cajaOriginal === 'boolean' || fields.cajaOriginal === null) merged.cajaOriginal = fields.cajaOriginal
+        if (typeof fields.detallesFisicos === 'string') merged.detallesFisicos = fields.detallesFisicos
+
+        return sanitizeQuotationAnswers(merged)
+      })
 
       setFaults((prev) => {
         return {
@@ -343,8 +350,8 @@ export default function QuotesPage() {
       })
 
       toast.success('Formulario analizado. Revisa y ajusta antes de guardar.')
-    } catch {
-      toast.error('Error al analizar el formulario de redes')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Error al analizar el formulario de redes')
     } finally {
       setSocialLoading(false)
     }
@@ -366,9 +373,11 @@ export default function QuotesPage() {
       observaciones: input.observaciones || prev.observaciones,
     }))
     setFaults(input.faults)
-    setQuotationAnswers((prev) => ({ ...prev, ...input.answers }))
+    setQuotationAnswers((prev) => sanitizeQuotationAnswers({ ...prev, ...input.answers }))
     await loadReferencePrice(input.modelo)
-    toast.success('Wizard aplicado al cálculo')
+    setWizardFullscreen(false)
+    setMode('manual')
+    toast.success('Wizard aplicado al formulario manual para revisar, imprimir o guardar')
   }
 
   const handlePrintCurrent = () => {
@@ -376,6 +385,15 @@ export default function QuotesPage() {
       toast.error('Completa todos los campos obligatorios antes de imprimir')
       return
     }
+    if (calcResultLoading) {
+      toast.error('Espera a que termine el cálculo API antes de imprimir')
+      return
+    }
+    if (calcResultError) {
+      toast.error('No se puede imprimir mientras falle el cálculo API')
+      return
+    }
+
     printQuotation({
       clienteNombre: formData.cliente_nombre.trim(),
       clienteCedula: formData.cliente_cedula.trim(),
@@ -386,25 +404,32 @@ export default function QuotesPage() {
       bateria: batteryPercent,
       fecha: formData.fecha,
       precioVentaReferencia: salePrice,
-      precioBaseRecepcion: calc.perfectReceive,
-      totalDescuento: calc.totalDeduction,
-      precioFinalRecepcion: calc.receivePrice,
-      puntaje: calc.score,
+      precioBaseRecepcion: calcResult.perfectReceive,
+      totalDescuento: calcResult.totalDeduction,
+      precioFinalRecepcion: calcResult.receivePrice,
+      puntaje: calcResult.score,
       fallas: faults,
-      observaciones: formData.observaciones.trim() || undefined,
       answers: quotationAnswers as Record<string, string | number | boolean | null | undefined>,
-      ruleBreakdown: calc.breakdown,
+      ruleBreakdown: calcResult.breakdown as Array<{ notes?: string | null; question_key: string; deduction_amount: number }>,
+      ...(formData.observaciones.trim() ? { observaciones: formData.observaciones.trim() } : {}),
     })
   }
 
   const handleSave = async () => {
     if (!requiredReady) {
       toast.error('Completa todos los campos obligatorios')
+      setSaveFeedback({ tone: 'error', message: 'Completa todos los campos obligatorios' })
       return
     }
+    if (calcResultError) {
+      toast.error('No se puede guardar mientras falle el cálculo API')
+      setSaveFeedback({ tone: 'error', message: 'No se puede guardar mientras falle el cálculo API' })
+      return
+    }
+
     setLoadingSave(true)
+    setSaveFeedback(null)
     try {
-      const supabase = createClient()
       const payload = {
         fecha: formData.fecha,
         cliente_nombre: formData.cliente_nombre.trim(),
@@ -416,33 +441,31 @@ export default function QuotesPage() {
         gb: Number.parseInt(formData.gb, 10),
         bateria: batteryPercent,
         precio_venta_referencia: Number(salePrice.toFixed(2)),
-        precio_recepcion: Number(calc.receivePrice.toFixed(2)),
-        puntaje: Number(calc.score.toFixed(1)),
+        precio_recepcion: Number(calcResult.receivePrice.toFixed(2)),
+        puntaje: Number(calcResult.score.toFixed(1)),
         detalles: {
           fallas: faults,
           answers: quotationAnswers,
-          rule_breakdown: calc.breakdown,
-          precio_base_recepcion: calc.perfectReceive,
-          descuento_total: calc.totalDeduction,
+          rule_breakdown: calcResult.breakdown,
+          precio_base_recepcion: calcResult.perfectReceive,
+          descuento_total: calcResult.totalDeduction,
         },
         observaciones: formData.observaciones.trim() || null,
       }
 
-      const { error } = await supabase.from('quotations').insert(payload)
-      if (error) {
-        toast.error(`Error al guardar cotizacion: ${error.message}`)
-        return
-      }
-      toast.success('Cotizacion guardada')
+      const response = await quotationApi.create(payload)
+      toast.success(`Cotizacion guardada (ID ${response.quotationId.slice(0, 8)})`)
+      setSaveFeedback({ tone: 'success', message: `Cotización guardada para ${payload.cliente_nombre}` })
       await mutate()
-    } catch {
-      toast.error('Error al guardar cotizacion')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Error al guardar cotizacion')
+      setSaveFeedback({ tone: 'error', message: error instanceof Error ? error.message : 'Error al guardar cotizacion' })
     } finally {
       setLoadingSave(false)
     }
   }
 
-  const printRow = (row: Quotation) => {
+  const printRow = (row: QuotationRecordDto) => {
     const details = ((row.detalles || {}) as unknown) as {
       fallas?: QuotationFaults
       precio_base_recepcion?: number
@@ -465,9 +488,9 @@ export default function QuotesPage() {
       precioFinalRecepcion: Number(row.precio_recepcion),
       puntaje: Number(row.puntaje),
       fallas: details.fallas || defaultQuotationFaults,
-      observaciones: row.observaciones || undefined,
-      answers: details.answers,
-      ruleBreakdown: details.rule_breakdown,
+      ...(row.observaciones ? { observaciones: row.observaciones } : {}),
+      ...(details.answers ? { answers: details.answers } : {}),
+      ...(details.rule_breakdown ? { ruleBreakdown: details.rule_breakdown } : {}),
     })
   }
 
@@ -483,39 +506,24 @@ export default function QuotesPage() {
               <p className='text-muted-foreground mt-1 text-sm lg:text-base'>
                 Valora equipos recibidos y genera formato de cotizacion imprimible.
               </p>
+              <p data-testid='store-scope-indicator' className='mt-1 text-xs text-muted-foreground'>
+                Store scope: {user?.tienda_asignada_id || 'sin-store-id'}
+              </p>
             </div>
-            <div className='grid grid-cols-2 gap-2 text-xs sm:flex sm:flex-wrap'>
-              <span className='rounded-full bg-blue-50 px-3 py-2 font-medium text-blue-700'>Modo social</span>
-              <span className='rounded-full bg-emerald-50 px-3 py-2 font-medium text-emerald-700'>Wizard en vivo</span>
-              <span className='rounded-full bg-violet-50 px-3 py-2 font-medium text-violet-700'>Aprendizaje local</span>
-            </div>
+            <ModeSwitcher
+              mode={mode}
+              onModeChange={handleModeChange}
+              disabled={modeSwitchLocked}
+              stickyClassName='md:static md:top-auto sticky top-2 z-20'
+            />
           </div>
         </div>
         <section className='liquid-chart rounded-2xl p-4 sm:p-6 space-y-5'>
-          <div className='grid grid-cols-1 gap-2 sm:flex sm:flex-wrap'>
-            <Button type='button' variant={mode === 'manual' ? 'default' : 'outline'} className='rounded-xl w-full sm:w-auto' onClick={() => setMode('manual')}>
-              Formulario Manual
-            </Button>
-            <Button type='button' variant={mode === 'social' ? 'default' : 'outline'} className='rounded-xl w-full sm:w-auto' onClick={() => setMode('social')}>
-              Pegar Formulario de Redes
-            </Button>
-            <Button
-              type='button'
-              variant={mode === 'wizard' ? 'default' : 'outline'}
-              className='rounded-xl w-full sm:w-auto'
-              onClick={() => {
-                setMode('wizard')
-                setWizardFullscreen(true)
-              }}
-            >
-              Wizard Dinamico
-            </Button>
-          </div>
-
           {mode === 'social' && (
             <div className='space-y-3 rounded-2xl border border-border/60 bg-secondary/20 p-4'>
               <Label>Formulario de redes (pegar texto)</Label>
               <Textarea
+                data-testid='social-form-text'
                 value={socialText}
                 onChange={(e) => setSocialText(e.target.value)}
                 rows={8}
@@ -523,14 +531,14 @@ export default function QuotesPage() {
                 placeholder='Pega aqui el mensaje del cliente con modelo, GB, bateria, Face ID, etc.'
               />
               <div className='flex flex-wrap gap-2'>
-                <Button type='button' className='rounded-xl w-full sm:w-auto' onClick={handleAnalyzeSocial} disabled={socialLoading}>
+                <Button data-testid='social-analyze-button' type='button' className='rounded-xl w-full sm:w-auto' onClick={handleAnalyzeSocial} disabled={socialLoading}>
                   {socialLoading ? <Loader2 className='h-4 w-4 mr-2 animate-spin' /> : <WandSparkles className='h-4 w-4 mr-2' />}
                   Analizar formulario
                 </Button>
               </div>
-              {socialCacheStatus && (
+              {cacheStatusVisible && (
                 <div className='rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-900'>
-                  {socialCacheStatus}
+                  {cacheStatusVisible}
                 </div>
               )}
               {recentLearnedModels.length > 0 && (
@@ -539,19 +547,19 @@ export default function QuotesPage() {
                   <p>{recentLearnedModels.join(' · ')}</p>
                 </div>
               )}
-              {socialPreview && (
+              {previewVisible && (
                 <div className='grid gap-3 rounded-xl border border-border/60 bg-background/80 p-3 text-xs md:grid-cols-2'>
                   <div className='space-y-1'>
-                    <p><span className='font-semibold'>Modelo:</span> {socialPreview.fields.modelo || 'Pendiente'}</p>
-                    <p><span className='font-semibold'>Capacidad:</span> {socialPreview.fields.gb ? `${socialPreview.fields.gb} GB` : 'Pendiente'}</p>
-                    <p><span className='font-semibold'>Batería:</span> {socialPreview.fields.bateria != null ? `${socialPreview.fields.bateria}%` : 'Pendiente'}</p>
-                    <p><span className='font-semibold'>Face ID:</span> {socialPreview.fields.faceIdFunciona == null ? 'Pendiente' : socialPreview.fields.faceIdFunciona ? 'Sí' : 'No'}</p>
+                    <p><span className='font-semibold'>Modelo:</span> {previewVisible.fields.modelo || 'Pendiente'}</p>
+                    <p><span className='font-semibold'>Capacidad:</span> {previewVisible.fields.gb ? `${previewVisible.fields.gb} GB` : 'Pendiente'}</p>
+                    <p><span className='font-semibold'>Batería:</span> {previewVisible.fields.bateria != null ? `${previewVisible.fields.bateria}%` : 'Pendiente'}</p>
+                    <p><span className='font-semibold'>Face ID:</span> {previewVisible.fields.faceIdFunciona == null ? 'Pendiente' : previewVisible.fields.faceIdFunciona ? 'Sí' : 'No'}</p>
                   </div>
                   <div className='space-y-1'>
-                    <p><span className='font-semibold'>Caja original:</span> {socialPreview.fields.cajaOriginal == null ? 'Pendiente' : socialPreview.fields.cajaOriginal ? 'Sí' : 'No'}</p>
-                    <p><span className='font-semibold'>Pantalla con falla:</span> {socialPreview.faults.pantalla ? 'Sí, detectada' : 'No detectada'}</p>
-                    <p><span className='font-semibold'>Golpes / tapa:</span> {socialPreview.faults.tapaTrasera ? 'Sí, detectado' : 'No detectado'}</p>
-                    <p><span className='font-semibold'>Detalles:</span> {socialPreview.fields.detallesFisicos || 'Sin detalle'}</p>
+                    <p><span className='font-semibold'>Caja original:</span> {previewVisible.fields.cajaOriginal == null ? 'Pendiente' : previewVisible.fields.cajaOriginal ? 'Sí' : 'No'}</p>
+                    <p><span className='font-semibold'>Pantalla con falla:</span> {previewVisible.faults.pantalla ? 'Sí, detectada' : 'No detectada'}</p>
+                    <p><span className='font-semibold'>Golpes / tapa:</span> {previewVisible.faults.tapaTrasera ? 'Sí, detectado' : 'No detectado'}</p>
+                    <p><span className='font-semibold'>Detalles:</span> {previewVisible.fields.detallesFisicos || 'Sin detalle'}</p>
                   </div>
                 </div>
               )}
@@ -572,14 +580,46 @@ export default function QuotesPage() {
           )}
 
           {mode === 'wizard' && (
-            <QuotationWizard
-              onApply={handleApplyWizard}
-              imageAssets={imageAssetsMap}
-              mobileFullscreen={wizardFullscreen}
-              onExit={() => setWizardFullscreen(false)}
-              rules={rulesData}
-            />
+            <div className='space-y-4'>
+              <div className='rounded-[2rem] border border-primary/20 bg-gradient-to-r from-primary/10 via-violet-50 to-emerald-50 p-5 shadow-soft'>
+                <div className='flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between'>
+                  <div>
+                    <p className='text-xs font-semibold uppercase tracking-[0.2em] text-primary'>Modo guiado</p>
+                    <h3 className='mt-2 text-2xl font-semibold text-foreground'>Wizard dinámico separado del formulario manual</h3>
+                    <p className='mt-2 max-w-2xl text-sm text-muted-foreground'>Aquí no llenas la planilla completa. Aquí evalúas el equipo paso a paso con cards, resumen vivo y estimación inmediata. Cuando termines, el wizard aplica todo al formulario operativo.</p>
+                  </div>
+                  <div className='grid grid-cols-1 gap-2 text-xs sm:grid-cols-3'>
+                    <span className='rounded-full bg-white/80 px-3 py-2 font-medium text-slate-700'>1 pregunta por card</span>
+                    <span className='rounded-full bg-white/80 px-3 py-2 font-medium text-slate-700'>precio en vivo</span>
+                    <span className='rounded-full bg-white/80 px-3 py-2 font-medium text-slate-700'>aplica al formulario al final</span>
+                  </div>
+                </div>
+              </div>
+
+              <ApiErrorBoundary title='El wizard de cotización falló al renderizar'>
+                <QuotationWizard
+                  onApply={handleApplyWizard}
+                  imageAssets={imageAssetsMap}
+                  mobileFullscreen={wizardFullscreen}
+                  onExit={() => setWizardFullscreen(false)}
+                />
+              </ApiErrorBoundary>
+
+              <div className='rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700'>
+                <p className='font-semibold text-foreground'>¿Qué pasa cuando terminas el wizard?</p>
+                <p className='mt-1'>El wizard carga modelo, memoria, batería, respuestas y fallas en el formulario manual para que puedas imprimir o guardar la cotización sin volver a escribir todo.</p>
+              </div>
+            </div>
           )}
+
+          {mode !== 'wizard' && (
+          <ApiErrorBoundary title='El panel operativo de cotizaciones falló al renderizar'>
+          <>
+          <div className='rounded-2xl border border-slate-200 bg-slate-50 p-4'>
+            <p className='text-xs font-semibold uppercase tracking-[0.18em] text-slate-600'>Modo operativo</p>
+            <h2 className='mt-2 text-lg font-semibold text-foreground'>{mode === 'manual' ? 'Formulario manual para personal de tienda' : 'Pegado de formulario desde redes sociales'}</h2>
+            <p className='mt-1 text-sm text-muted-foreground'>Aquí ves y editas la planilla completa. El wizard queda como experiencia guiada al inicio, mientras este modo sirve para revisión, corrección, impresión y guardado final.</p>
+          </div>
 
           <div className='grid grid-cols-1 md:grid-cols-3 gap-4'>
             <div className='space-y-2'>
@@ -685,14 +725,21 @@ export default function QuotesPage() {
             </div>
             <div className='space-y-2'>
               <Label>Puntaje estimado</Label>
-              <Input readOnly className='rounded-xl font-semibold' value={`${calc.score}/10`} />
+              <div className='relative'>
+                <Input readOnly className='rounded-xl font-semibold' value={`${calcResult.score}/10`} />
+                {calcResultLoading && (
+                  <span role='status' aria-label='Calculando cotización' className='absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2'>
+                    <Loader2 className='h-4 w-4 animate-spin text-muted-foreground' />
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
           {formData.modelo && (
             <p className='text-xs text-muted-foreground'>
               Valor 10/10 de referencia para {formData.modelo}: $
-              {(quotationDefaultReceivePrice[formData.modelo] || calc.perfectReceive).toFixed(2)}. Entre 83% y 100% de bateria no se aplica descuento por bateria.
+              {(quotationDefaultReceivePrice[formData.modelo] || calcResult.perfectReceive).toFixed(2)}. Entre 83% y 100% de bateria no se aplica descuento por bateria.
             </p>
           )}
 
@@ -714,11 +761,21 @@ export default function QuotesPage() {
 
           <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
             <div className='space-y-2'>
-              <Label>Face ID en funcionamiento</Label>
-              <select
-                value={quotationAnswers.faceIdFunciona == null ? 'nd' : quotationAnswers.faceIdFunciona ? 'si' : 'no'}
-                onChange={(e) => setQuotationAnswers((prev) => ({ ...prev, faceIdFunciona: e.target.value === 'nd' ? undefined : e.target.value === 'si' }))}
-                className='rounded-xl'
+                <Label>Face ID en funcionamiento</Label>
+                <select
+                  value={quotationAnswers.faceIdFunciona == null ? 'nd' : quotationAnswers.faceIdFunciona ? 'si' : 'no'}
+                  onChange={(e) => {
+                    setQuotationAnswers((prev) => {
+                      const next: QuotationAnswers = { ...prev }
+                      if (e.target.value === 'nd') {
+                        delete next.faceIdFunciona
+                      } else {
+                        next.faceIdFunciona = e.target.value === 'si'
+                      }
+                      return sanitizeQuotationAnswers(next)
+                    })
+                  }}
+                  className='rounded-xl'
                 style={{ width: '100%', minHeight: 42, borderRadius: 12, border: '1px solid #d1d5db', padding: '0.65rem 0.8rem', background: '#fff' }}
               >
                 <option value='nd'>No definido</option>
@@ -747,6 +804,7 @@ export default function QuotesPage() {
           <div className='space-y-2'>
             <Label>Observaciones</Label>
             <Textarea
+              data-testid='quote-observaciones'
               value={formData.observaciones}
               onChange={(e) => setFormData({ ...formData, observaciones: e.target.value })}
               rows={2}
@@ -758,23 +816,41 @@ export default function QuotesPage() {
           <div className='grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4'>
             <div>
               <p className='text-xs text-emerald-700 uppercase'>Base 10/10</p>
-              <p className='text-xl font-bold text-foreground'>${calc.perfectReceive.toFixed(2)}</p>
+              <p className='text-xl font-bold text-foreground'>${calcResult.perfectReceive.toFixed(2)}</p>
             </div>
             <div>
               <p className='text-xs text-amber-700 uppercase'>Descuentos</p>
-              <p className='text-xl font-bold text-amber-700'>-${calc.totalDeduction.toFixed(2)}</p>
+              <p className='text-xl font-bold text-amber-700'>-${calcResult.totalDeduction.toFixed(2)}</p>
             </div>
             <div>
               <p className='text-xs text-emerald-700 uppercase'>Precio a recibir</p>
-              <p className='text-xl font-bold text-emerald-700'>${calc.receivePrice.toFixed(2)}</p>
+              <p className='text-xl font-bold text-emerald-700'>${calcResult.receivePrice.toFixed(2)}</p>
             </div>
           </div>
 
-          {calc.breakdown.length > 0 && (
+          {calcResultError && (
+            <div className='rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900'>
+              <p className='font-semibold'>Error de cálculo API</p>
+              <p>{calcResultError}</p>
+            </div>
+          )}
+
+          {saveFeedback && (
+            <div
+              data-testid='quote-save-feedback'
+              className={saveFeedback.tone === 'success'
+                ? 'rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-900'
+                : 'rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900'}
+            >
+              {saveFeedback.message}
+            </div>
+          )}
+
+          {calcResult.breakdown.length > 0 && (
             <div className='rounded-xl border border-border/60 bg-secondary/20 p-3'>
               <p className='text-xs font-semibold text-foreground mb-2'>Desglose de deducciones</p>
               <div className='space-y-1'>
-                {calc.breakdown.map((item, idx) => (
+                {calcResult.breakdown.map((item, idx) => (
                   <p key={`${item.question_key}-${idx}`} className='text-xs text-muted-foreground'>
                     {item.notes || item.question_key}: -${item.deduction_amount.toFixed(2)}
                   </p>
@@ -784,62 +860,21 @@ export default function QuotesPage() {
           )}
 
           <div className='flex flex-wrap items-center justify-end gap-2'>
-            <Button type='button' variant='outline' className='rounded-xl' onClick={handlePrintCurrent} disabled={!requiredReady}>
+            <Button type='button' variant='outline' className='rounded-xl' onClick={handlePrintCurrent} disabled={!requiredReady || calcResultLoading || Boolean(calcResultError)}>
               <Printer className='h-4 w-4 mr-2' />
               Imprimir cotizacion
             </Button>
-            <Button type='button' className='rounded-xl' onClick={handleSave} disabled={loadingSave || !requiredReady}>
+            <Button data-testid='quote-save-button' type='button' className='rounded-xl' onClick={handleSave} disabled={loadingSave || !requiredReady || calcResultLoading || Boolean(calcResultError)}>
               {loadingSave && <Loader2 className='h-4 w-4 mr-2 animate-spin' />}
               Guardar cotizacion
             </Button>
           </div>
+          </>
+          </ApiErrorBoundary>
+          )}
         </section>
 
-        <section className='liquid-chart rounded-2xl overflow-hidden'>
-          <div className='p-5 border-b border-border/60 flex items-center gap-2'>
-            <FileText className='h-4 w-4 text-primary' />
-            <h2 className='text-sm font-bold text-foreground uppercase tracking-wide'>Ultimas cotizaciones</h2>
-          </div>
-          <div className='overflow-x-auto'>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Fecha</TableHead>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead>Vendedor</TableHead>
-                  <TableHead>Equipo</TableHead>
-                  <TableHead>Recibe ($)</TableHead>
-                  <TableHead>Accion</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(recent ?? []).length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className='h-20 text-center text-muted-foreground'>
-                      Sin cotizaciones registradas
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  (recent ?? []).map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className='text-xs'>{row.fecha}</TableCell>
-                      <TableCell className='text-xs'>{row.cliente_nombre}</TableCell>
-                      <TableCell className='text-xs'>{row.vendedor_nombre}</TableCell>
-                      <TableCell className='text-xs'>{row.modelo} {row.gb === 1024 ? '1TB' : `${row.gb}GB`}</TableCell>
-                      <TableCell className='font-semibold text-emerald-700'>${Number(row.precio_recepcion).toFixed(2)}</TableCell>
-                      <TableCell>
-                        <Button size='sm' variant='outline' className='rounded-xl' onClick={() => printRow(row)}>
-                          <Printer className='h-3.5 w-3.5 mr-1' />
-                          Imprimir
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </section>
+        <RecentQuotations recent={recent ?? []} onPrint={printRow} />
       </main>
     </div>
   )

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Paso modelo</title>
+  <desc id="desc">Ilustración genérica para selección de modelo</desc>
+  <rect width="640" height="420" rx="28" fill="#ecfeff"/>
+  <rect x="210" y="56" width="220" height="308" rx="26" fill="#0f172a"/>
+  <rect x="228" y="78" width="184" height="244" rx="16" fill="#22d3ee"/>
+  <circle cx="320" cy="341" r="10" fill="#94a3b8"/>
+</svg>

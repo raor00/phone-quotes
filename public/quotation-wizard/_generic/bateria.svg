@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Paso batería</title>
+  <desc id="desc">Ilustración genérica para estado de batería</desc>
+  <rect width="640" height="420" rx="28" fill="#f0fdf4"/>
+  <rect x="180" y="130" width="280" height="160" rx="20" fill="#bbf7d0" stroke="#16a34a" stroke-width="10"/>
+  <rect x="460" y="180" width="24" height="60" rx="8" fill="#16a34a"/>
+  <rect x="205" y="155" width="220" height="110" rx="12" fill="#22c55e"/>
+  <text x="320" y="225" text-anchor="middle" font-size="42" font-family="system-ui" fill="#064e3b">85%</text>
+</svg>

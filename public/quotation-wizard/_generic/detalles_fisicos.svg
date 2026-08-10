@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Paso detalles físicos</title>
+  <desc id="desc">Ilustración genérica para registrar detalles físicos</desc>
+  <rect width="640" height="420" rx="28" fill="#fef2f2"/>
+  <rect x="150" y="70" width="340" height="280" rx="24" fill="#fecaca" stroke="#dc2626" stroke-width="8"/>
+  <path d="M210 150 H430" stroke="#7f1d1d" stroke-width="10" stroke-linecap="round"/>
+  <path d="M210 205 H390" stroke="#7f1d1d" stroke-width="10" stroke-linecap="round"/>
+  <path d="M210 260 H360" stroke="#7f1d1d" stroke-width="10" stroke-linecap="round"/>
+</svg>

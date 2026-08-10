@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <!-- Background -->
+  <rect x="0" y="0" width="100" height="100" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
+  
+  <!-- Checkmark circle -->
+  <circle cx="50" cy="50" r="35" fill="#dcfce7" stroke="#22c55e" stroke-width="3"/>
+  
+  <!-- Checkmark -->
+  <path d="M35 55 L45 65 L70 30" fill="none" stroke="#16a34a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <!-- Text -->
+  <text x="50" y="85" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" fill="#1e293b">
+    Confirm
+  </text>
+  <text x="50" y="92" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#64748b">
+    &amp; Submit
+  </text>
+</svg>

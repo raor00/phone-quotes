@@ -1,54 +1,51 @@
 import { NextResponse } from 'next/server'
-import { getSessionUser } from '@/lib/server-session'
-import { calculateQuotationWithRules, type QuotationAnswers } from '@/lib/quotation-engine'
-import type { QuotationFaults } from '@/lib/quotation-utils'
+import { requireServerSession } from '@/lib/server-session'
+import { calculateQuotationWithRules } from '@/lib/quotation-engine'
+import type { QuotationAnswers } from '@/lib/quotation-engine'
 import type { QuotationRule } from '@/lib/types'
+import { ZodError } from 'zod'
+import { calculateQuotationRequestSchema, calculateQuotationResponseSchema } from '@/lib/api/contracts'
 
-function toBoolean(value: unknown): boolean {
-  return value === true
-}
+function sanitizeAnswers(input: {
+  faceIdFunciona?: boolean | undefined
+  historialPiezaCambiada?: boolean | undefined
+  pantallaCambiada?: boolean | undefined
+  cajaOriginal?: boolean | null | undefined
+  detallesFisicos?: string | undefined
+} | undefined): QuotationAnswers {
+  const answers: QuotationAnswers = {}
+  if (!input) return answers
 
-function sanitizeFaults(input: unknown): QuotationFaults {
-  const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
-  return {
-    pantalla: toBoolean(raw.pantalla),
-    bateria: toBoolean(raw.bateria),
-    faceId: toBoolean(raw.faceId),
-    camara: toBoolean(raw.camara),
-    tapaTrasera: toBoolean(raw.tapaTrasera),
-    botones: toBoolean(raw.botones),
-    parlantesMic: toBoolean(raw.parlantesMic),
-    puertoCarga: toBoolean(raw.puertoCarga),
-    senal: toBoolean(raw.senal),
-    danoAgua: toBoolean(raw.danoAgua),
-    noEnciende: toBoolean(raw.noEnciende),
-  }
+  if (input.faceIdFunciona !== undefined) answers.faceIdFunciona = input.faceIdFunciona
+  if (input.historialPiezaCambiada !== undefined) answers.historialPiezaCambiada = input.historialPiezaCambiada
+  if (input.pantallaCambiada !== undefined) answers.pantallaCambiada = input.pantallaCambiada
+  if (input.cajaOriginal !== undefined) answers.cajaOriginal = input.cajaOriginal
+  if (input.detallesFisicos !== undefined) answers.detallesFisicos = input.detallesFisicos
+
+  return answers
 }
 
 export async function POST(request: Request) {
-  const { supabase, user } = await getSessionUser()
-  if (!supabase || !user) {
-    return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  const session = await requireServerSession()
+  if (!session.ok) {
+    return NextResponse.json(
+      { error: { code: 'UNAUTHORIZED', message: 'No autorizado' } },
+      { status: 401 }
+    )
   }
 
-  try {
-    const body = await request.json().catch(() => ({}))
-    const model = String(body?.model || '').trim()
-    const salePrice = Number(body?.salePrice || 0)
-    const batteryPercent = Number(body?.batteryPercent || 0)
-    const faults = sanitizeFaults(body?.faults)
-    const answers = (body?.answers || {}) as QuotationAnswers
+  const { supabase } = session
 
-    if (!model || !Number.isFinite(salePrice) || salePrice <= 0) {
-      return NextResponse.json({ error: 'Datos invalidos para calcular cotizacion' }, { status: 400 })
-    }
+  try {
+    const rawBody = await request.json().catch(() => ({}))
+    const body = calculateQuotationRequestSchema.parse(rawBody)
 
     let rules: QuotationRule[] = []
     const { data, error } = await supabase
       .from('quotation_rules')
       .select('*')
       .eq('active', true)
-      .in('model', ['*', model])
+      .in('model', ['*', body.model])
       .order('priority', { ascending: true })
 
     if (!error && data) {
@@ -56,18 +53,37 @@ export async function POST(request: Request) {
     }
 
     const result = calculateQuotationWithRules({
-      model,
-      salePrice,
-      batteryPercent,
-      faults,
-      answers,
+      model: body.model,
+      salePrice: body.salePrice,
+      batteryPercent: body.batteryPercent,
+      faults: body.faults as Parameters<typeof calculateQuotationWithRules>[0]['faults'],
+      answers: sanitizeAnswers(body.answers),
       rules,
     })
 
-    return NextResponse.json({ result })
+    const response = calculateQuotationResponseSchema.parse({ result })
+    return NextResponse.json(response)
   } catch (err) {
+    if (err instanceof ZodError) {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Datos inválidos para calcular cotización',
+            fieldErrors: err.flatten().fieldErrors,
+          },
+        },
+        { status: 400 }
+      )
+    }
+
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Error interno' },
+      {
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: err instanceof Error ? err.message : 'Error interno',
+        },
+      },
       { status: 500 }
     )
   }

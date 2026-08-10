@@ -21,7 +21,8 @@ class QueryBuilder {
 
   constructor(private table: string) {}
 
-  select(..._args: unknown[]) {
+  select(...args: unknown[]) {
+    void args
     return this
   }
 

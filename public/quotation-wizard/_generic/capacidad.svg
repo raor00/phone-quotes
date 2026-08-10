@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Paso capacidad</title>
+  <desc id="desc">Ilustración genérica para selección de capacidad</desc>
+  <rect width="640" height="420" rx="28" fill="#f0f9ff"/>
+  <rect x="140" y="100" width="360" height="220" rx="20" fill="#dbeafe" stroke="#2563eb" stroke-width="8"/>
+  <rect x="190" y="145" width="260" height="22" rx="11" fill="#1d4ed8"/>
+  <rect x="190" y="190" width="200" height="22" rx="11" fill="#60a5fa"/>
+  <rect x="190" y="235" width="120" height="22" rx="11" fill="#93c5fd"/>
+</svg>

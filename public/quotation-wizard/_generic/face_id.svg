@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Paso Face ID</title>
+  <desc id="desc">Ilustración genérica para validación biométrica</desc>
+  <rect width="640" height="420" rx="28" fill="#eef2ff"/>
+  <rect x="190" y="70" width="260" height="280" rx="26" fill="#c7d2fe" stroke="#4f46e5" stroke-width="8"/>
+  <circle cx="320" cy="185" r="58" fill="#818cf8"/>
+  <circle cx="300" cy="172" r="8" fill="#eef2ff"/>
+  <circle cx="340" cy="172" r="8" fill="#eef2ff"/>
+  <path d="M286 216 Q320 238 354 216" fill="none" stroke="#eef2ff" stroke-width="10" stroke-linecap="round"/>
+</svg>

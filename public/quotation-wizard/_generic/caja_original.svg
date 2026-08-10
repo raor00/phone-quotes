@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Paso caja original</title>
+  <desc id="desc">Ilustración genérica para confirmar caja original</desc>
+  <rect width="640" height="420" rx="28" fill="#f0fdfa"/>
+  <path d="M188 142 L320 82 L452 142 L320 204 Z" fill="#5eead4" stroke="#0f766e" stroke-width="7"/>
+  <path d="M188 142 V300 L320 362 V204 Z" fill="#2dd4bf" stroke="#0f766e" stroke-width="7"/>
+  <path d="M452 142 V300 L320 362 V204 Z" fill="#14b8a6" stroke="#0f766e" stroke-width="7"/>
+  <circle cx="480" cy="110" r="30" fill="#22c55e"/>
+  <path d="M466 110 L476 120 L496 100" fill="none" stroke="#052e16" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

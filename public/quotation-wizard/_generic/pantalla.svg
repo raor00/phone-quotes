@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Paso pantalla</title>
+  <desc id="desc">Ilustración genérica para revisión de pantalla</desc>
+  <rect width="640" height="420" rx="28" fill="#faf5ff"/>
+  <rect x="150" y="70" width="340" height="280" rx="24" fill="#f5d0fe" stroke="#a21caf" stroke-width="8"/>
+  <line x1="178" y1="96" x2="460" y2="324" stroke="#86198f" stroke-width="6" opacity="0.45"/>
+  <line x1="230" y1="96" x2="460" y2="280" stroke="#86198f" stroke-width="4" opacity="0.3"/>
+  <line x1="178" y1="170" x2="360" y2="324" stroke="#86198f" stroke-width="4" opacity="0.3"/>
+</svg>

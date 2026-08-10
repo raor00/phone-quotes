@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type PointerEvent } from 'react'
 import Image from 'next/image'
 import { createPortal } from 'react-dom'
 import type { LucideIcon } from 'lucide-react'
@@ -23,9 +23,11 @@ import { cn } from '@/lib/utils'
 import { quotationModels } from '@/lib/quotation-utils'
 import { quotationDefaultSalePrice } from '@/lib/quotation-utils'
 import type { QuotationFaults } from '@/lib/quotation-utils'
-import { calculateQuotationWithRules, type QuotationAnswers } from '@/lib/quotation-engine'
-import type { QuotationRule } from '@/lib/types'
+import type { QuotationAnswers } from '@/lib/quotation-engine'
+import type { QuotationEngineResultDto } from '@/lib/api/contracts'
+import { quotationApi } from '@/lib/api/quotation-client'
 import { inferFaultsFromDetails } from '@/lib/social-quotation'
+import { resolveWizardAsset } from '@/lib/quotation-wizard/assets'
 
 interface QuotationWizardProps {
   onApply: (input: {
@@ -37,7 +39,6 @@ interface QuotationWizardProps {
     observaciones: string
   }) => void
   imageAssets?: Record<string, string>
-  rules?: QuotationRule[]
   mobileFullscreen?: boolean
   onExit?: () => void
 }
@@ -67,21 +68,41 @@ interface StepCue {
   label: string
 }
 
-const gbOptions = [64, 128, 256, 512, 1024]
-
-function modelSlug(model: string) {
-  return model
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '')
+interface StepApiState {
+  loading: boolean
+  error: string | null
 }
 
-function detectFaultsByDetails(text: string) {
-  const normalized = text.toLowerCase()
-  return {
-    pantalla: /(pantalla rota|pantalla partida|vidrio roto|display roto)/.test(normalized),
-    tapaTrasera: /(rayon|rayones|golpe|golpes|abolladura|tapa rota)/.test(normalized),
-  }
+interface WizardChoiceCardProps {
+  title: string
+  description: string
+  active?: boolean
+  tone?: 'default' | 'danger'
+  onClick: () => void
+}
+
+const gbOptions = [64, 128, 256, 512, 1024]
+
+function WizardChoiceCard({ title, description, active = false, tone = 'default', onClick }: WizardChoiceCardProps) {
+  const activeClass = tone === 'danger'
+    ? 'border-rose-500 bg-rose-50 text-rose-950 shadow-lg shadow-rose-100'
+    : 'border-primary bg-primary/10 text-foreground shadow-lg shadow-blue-100'
+
+  return (
+    <button
+      type='button'
+      onClick={onClick}
+      className={cn(
+        'w-full rounded-2xl border p-4 text-left transition-all duration-200',
+        active
+          ? activeClass
+          : 'border-border/60 bg-white/85 text-muted-foreground hover:border-primary/40 hover:bg-primary/5'
+      )}
+    >
+      <p className='text-sm font-semibold'>{title}</p>
+      <p className='mt-1 text-xs leading-5'>{description}</p>
+    </button>
+  )
 }
 
 function getSketchProfile(model: string): SketchProfile {
@@ -242,6 +263,41 @@ function renderStepMicroVisual(step: StepKey, gb: string, bateria: string) {
   return <p className='mt-1 text-[9px] text-white/85'>Arquitectura del modelo</p>
 }
 
+function getStepValueSummary(step: StepKey, data: {
+  modelo: string
+  gb: string
+  bateria: string
+  faceIdFunciona: boolean | null
+  pantallaFunciona: boolean | null
+  historialPiezaCambiada: boolean | null
+  pantallaCambiada: boolean | null
+  detallesFisicos: string
+  cajaOriginal: boolean | null
+}) {
+  switch (step) {
+    case 'modelo':
+      return data.modelo || 'Pendiente'
+    case 'capacidad':
+      return data.gb ? `${data.gb} GB` : 'Pendiente'
+    case 'bateria':
+      return data.bateria ? `${data.bateria}%` : 'Pendiente'
+    case 'face_id':
+      return data.faceIdFunciona == null ? 'Pendiente' : data.faceIdFunciona ? 'Funciona' : 'Con falla'
+    case 'pantalla':
+      return data.pantallaFunciona == null ? 'Pendiente' : data.pantallaFunciona ? 'Buena' : 'Con falla'
+    case 'historial_piezas':
+      return data.historialPiezaCambiada == null ? 'Pendiente' : data.historialPiezaCambiada ? 'Sí tiene historial' : 'Sin historial'
+    case 'pantalla_cambiada':
+      return data.pantallaCambiada == null ? 'Pendiente' : data.pantallaCambiada ? 'Sí fue cambiada' : 'Original'
+    case 'detalles_fisicos':
+      return data.detallesFisicos.trim() ? 'Registrados' : 'Sin detalles'
+    case 'caja_original':
+      return data.cajaOriginal == null ? 'Pendiente' : data.cajaOriginal ? 'Sí posee' : 'No posee'
+    default:
+      return 'Pendiente'
+  }
+}
+
 const stepOrder: StepKey[] = [
   'modelo',
   'capacidad',
@@ -253,6 +309,8 @@ const stepOrder: StepKey[] = [
   'detalles_fisicos',
   'caja_original',
 ]
+
+const defaultStepKey: StepKey = 'modelo'
 
 const stepMeta: Record<
   StepKey,
@@ -329,10 +387,31 @@ const stepMeta: Record<
   },
 }
 
+const initialEngineResult: QuotationEngineResultDto = {
+  perfectReceive: 0,
+  totalDeduction: 0,
+  receivePrice: 0,
+  score: 0,
+  breakdown: [],
+}
+
+function emptyStepApiState(): Record<StepKey, StepApiState> {
+  return {
+    modelo: { loading: false, error: null },
+    capacidad: { loading: false, error: null },
+    bateria: { loading: false, error: null },
+    face_id: { loading: false, error: null },
+    pantalla: { loading: false, error: null },
+    historial_piezas: { loading: false, error: null },
+    pantalla_cambiada: { loading: false, error: null },
+    detalles_fisicos: { loading: false, error: null },
+    caja_original: { loading: false, error: null },
+  }
+}
+
 export function QuotationWizard({
   onApply,
   imageAssets,
-  rules,
   mobileFullscreen = false,
   onExit,
 }: QuotationWizardProps) {
@@ -348,18 +427,38 @@ export function QuotationWizard({
   const [pantallaCambiada, setPantallaCambiada] = useState<boolean | null>(null)
   const [detallesFisicos, setDetallesFisicos] = useState('')
   const [cajaOriginal, setCajaOriginal] = useState<boolean | null>(null)
-  const [imageSrc, setImageSrc] = useState('/quotation-wizard/_generic/modelo.svg')
+  const [imageLoadFailures, setImageLoadFailures] = useState<Record<string, true>>({})
   const [dragStartX, setDragStartX] = useState<number | null>(null)
   const [dragX, setDragX] = useState(0)
   const [isDragging, setIsDragging] = useState(false)
-  const [mounted, setMounted] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
+  const [apiResult, setApiResult] = useState<QuotationEngineResultDto>(initialEngineResult)
+  const [stepApiState, setStepApiState] = useState<Record<StepKey, StepApiState>>(emptyStepApiState)
+  const isClient = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false
+  )
 
-  const stepKey = stepOrder[step]
+  const stepKey = stepOrder[step] ?? defaultStepKey
   const progress = ((step + 1) / stepOrder.length) * 100
   const meta = stepMeta[stepKey]
   const Icon = meta.icon
   const cue = getStepCue(stepKey)
+  const completedSteps = stepOrder.filter((item, index) => {
+    if (index >= step) return false
+    return getStepValueSummary(item, {
+      modelo,
+      gb,
+      bateria,
+      faceIdFunciona,
+      pantallaFunciona,
+      historialPiezaCambiada,
+      pantallaCambiada,
+      detallesFisicos,
+      cajaOriginal,
+    }) !== 'Pendiente'
+  }).length
 
   const filteredModels = useMemo(() => {
     const q = modelQuery.trim().toLowerCase()
@@ -367,13 +466,42 @@ export function QuotationWizard({
     return quotationModels.filter((m) => m.toLowerCase().includes(q))
   }, [modelQuery])
 
-  const resolvedImagePath = useMemo(() => {
-    const slug = modelSlug(modelo || 'generic')
-    const specific = imageAssets?.[`${slug}:${stepKey}`]
-    if (specific) return specific
-    const modelPath = `/quotation-wizard/${slug}/${stepKey}.svg`
-    return imageAssets?.[`generic:${stepKey}`] || modelPath
-  }, [imageAssets, modelo, stepKey])
+  const resolvedImageAsset = useMemo(() => {
+    return resolveWizardAsset({
+      model: modelo,
+      step: stepKey,
+      ...(imageAssets ? { imageAssets } : {}),
+      failedPaths: imageLoadFailures,
+    })
+  }, [imageAssets, imageLoadFailures, modelo, stepKey])
+
+  const imageSourceBadge = useMemo(() => {
+    if (resolvedImageAsset.sourceType === 'model-specific') {
+      return {
+        label: 'Asset del modelo',
+        tone: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      }
+    }
+
+    if (resolvedImageAsset.sourceType === 'configured-generic') {
+      return {
+        label: 'Asset genérico configurado',
+        tone: 'bg-sky-50 text-sky-700 border-sky-200',
+      }
+    }
+
+    if (resolvedImageAsset.sourceType === 'runtime-fallback') {
+      return {
+        label: 'Fallback runtime activo',
+        tone: 'bg-amber-50 text-amber-800 border-amber-200',
+      }
+    }
+
+    return {
+      label: 'Ruta derivada por modelo',
+      tone: 'bg-slate-50 text-slate-700 border-slate-200',
+    }
+  }, [resolvedImageAsset.sourceType])
 
   const liveDraft = useMemo(() => {
     const faults = inferFaultsFromDetails(detallesFisicos, {
@@ -390,13 +518,13 @@ export function QuotationWizard({
       noEnciende: false,
     })
 
-    const answers: QuotationAnswers = {
-      faceIdFunciona: faceIdFunciona ?? undefined,
-      historialPiezaCambiada: historialPiezaCambiada ?? undefined,
-      pantallaCambiada: pantallaCambiada ?? undefined,
-      cajaOriginal,
-      detallesFisicos: detallesFisicos.trim() || undefined,
-    }
+    const answers: QuotationAnswers = {}
+    if (faceIdFunciona !== null) answers.faceIdFunciona = faceIdFunciona
+    if (historialPiezaCambiada !== null) answers.historialPiezaCambiada = historialPiezaCambiada
+    if (pantallaCambiada !== null) answers.pantallaCambiada = pantallaCambiada
+    answers.cajaOriginal = cajaOriginal
+    const detalles = detallesFisicos.trim()
+    if (detalles) answers.detallesFisicos = detalles
 
     const salePrice = quotationDefaultSalePrice[modelo] || 0
 
@@ -404,24 +532,8 @@ export function QuotationWizard({
       faults,
       answers,
       salePrice,
-      result: calculateQuotationWithRules({
-        model: modelo,
-        salePrice,
-        batteryPercent: Number.parseInt(bateria || '0', 10) || 0,
-        faults,
-        answers,
-        rules,
-      }),
     }
-  }, [bateria, cajaOriginal, detallesFisicos, faceIdFunciona, historialPiezaCambiada, modelo, pantallaCambiada, pantallaFunciona, rules])
-
-  useEffect(() => {
-    setImageSrc(resolvedImagePath)
-  }, [resolvedImagePath])
-
-  useEffect(() => {
-    setMounted(true)
-  }, [])
+  }, [cajaOriginal, detallesFisicos, faceIdFunciona, historialPiezaCambiada, modelo, pantallaCambiada, pantallaFunciona])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -446,13 +558,78 @@ export function QuotationWizard({
   })()
 
   const canGoPrev = step > 0
+  const insightPills = [
+    modelo ? modelo : 'Modelo pendiente',
+    `${gb} GB`,
+    `${bateria}% batería`,
+    liveDraft.faults.pantalla ? 'Pantalla con falla' : 'Pantalla ok',
+    cajaOriginal == null ? 'Caja por confirmar' : cajaOriginal ? 'Con caja original' : 'Sin caja',
+  ]
 
   const goPrev = () => {
     setDirection('prev')
     setStep((current) => Math.max(0, current - 1))
   }
 
-  const goNext = () => {
+  const runStepCalculation = async (targetStep: StepKey, stepIndex: number) => {
+    if (!modelo) {
+      setStepApiState((prev) => ({
+        ...prev,
+        [targetStep]: { loading: false, error: 'Selecciona un modelo antes de calcular.' },
+      }))
+      return false
+    }
+
+    const salePrice = quotationDefaultSalePrice[modelo] || 0
+    if (salePrice <= 0) {
+      setStepApiState((prev) => ({
+        ...prev,
+        [targetStep]: { loading: false, error: 'No hay precio de referencia para este modelo.' },
+      }))
+      return false
+    }
+
+    setStepApiState((prev) => ({
+      ...prev,
+      [targetStep]: { loading: true, error: null },
+    }))
+
+    try {
+      const response = await quotationApi.calculate({
+        model: modelo,
+        salePrice,
+        batteryPercent: Number.parseInt(bateria || '0', 10) || 0,
+        faults: liveDraft.faults,
+        answers: liveDraft.answers,
+        wizard: {
+          gb,
+          observaciones: detallesFisicos.trim(),
+          step: targetStep,
+          stepIndex,
+          completedSteps,
+          totalSteps: stepOrder.length,
+        },
+      })
+      setApiResult(response.result)
+      setStepApiState((prev) => ({
+        ...prev,
+        [targetStep]: { loading: false, error: null },
+      }))
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'No se pudo calcular la cotización en este paso.'
+      setStepApiState((prev) => ({
+        ...prev,
+        [targetStep]: { loading: false, error: message },
+      }))
+      return false
+    }
+  }
+
+  const goNext = async () => {
+    if (!canGoNext || stepApiState[stepKey].loading) return
+    const ok = await runStepCalculation(stepKey, step)
+    if (!ok) return
     setDirection('next')
     setStep((current) => Math.min(stepOrder.length - 1, current + 1))
   }
@@ -477,7 +654,7 @@ export function QuotationWizard({
     if (dragStartX === null) return
     const threshold = 70
     if (dragX <= -threshold && step < stepOrder.length - 1 && canGoNext) {
-      goNext()
+      void goNext()
       resetDrag()
       return
     }
@@ -489,7 +666,11 @@ export function QuotationWizard({
     resetDrag()
   }
 
-  const handleFinish = () => {
+  const handleFinish = async () => {
+    if (stepApiState[stepKey].loading) return
+    const ok = await runStepCalculation(stepKey, step)
+    if (!ok) return
+
     onApply({
       modelo,
       gb,
@@ -504,7 +685,7 @@ export function QuotationWizard({
     <div className={mobileFullscreen ? 'fixed inset-0 z-[200] bg-background md:static md:inset-auto md:z-auto' : ''}>
       <div
         className={cn(
-          'relative space-y-3 overflow-x-hidden rounded-2xl border border-border/60 bg-card p-4',
+          'relative space-y-4 overflow-x-hidden rounded-[2rem] border border-border/60 bg-card p-4 shadow-soft',
           mobileFullscreen
             ? 'h-[100dvh] overflow-y-auto rounded-none border-0 p-3 md:h-auto md:rounded-2xl md:border md:p-4'
             : ''
@@ -521,10 +702,14 @@ export function QuotationWizard({
           )}
         >
           {!mobileFullscreen && (
-            <div className='flex items-center justify-between gap-2'>
-              <div className='space-y-0.5'>
-                <p className='text-sm font-semibold text-foreground'>{meta.title}</p>
-                <p className='text-xs text-muted-foreground'>{meta.subtitle}</p>
+            <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
+              <div className='space-y-1'>
+                <div className='flex items-center gap-2'>
+                  <span className='rounded-full bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-primary'>Wizard dinámico</span>
+                  <span className='rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-700'>Paso {step + 1}/{stepOrder.length}</span>
+                </div>
+                <p className='text-lg font-semibold text-foreground'>{meta.title}</p>
+                <p className='text-sm text-muted-foreground'>{meta.subtitle}</p>
               </div>
               {onExit && (
                 <Button type='button' variant='outline' className='rounded-xl' onClick={onExit}>
@@ -550,10 +735,10 @@ export function QuotationWizard({
           <div className='h-2 w-full rounded-full bg-secondary'>
             <div className='h-2 rounded-full bg-primary transition-all duration-300' style={{ width: `${progress}%` }} />
           </div>
-          {!mobileFullscreen && <p className='text-xs text-muted-foreground'>Paso {step + 1} de {stepOrder.length}</p>}
+          {!mobileFullscreen && <p className='text-xs text-muted-foreground'>{completedSteps} pasos confirmados · {stepOrder.length - completedSteps} por revisar</p>}
         </div>
 
-        <div className='relative z-10 grid gap-3 md:grid-cols-[1.1fr_1fr]'>
+        <div className='relative z-10 grid gap-4 xl:grid-cols-[1.15fr_0.85fr]'>
           <div
             key={`content-${stepKey}`}
             className={cn(
@@ -561,7 +746,19 @@ export function QuotationWizard({
               direction === 'next' ? 'fade-in slide-in-from-right-6' : 'fade-in slide-in-from-left-6'
             )}
           >
-            <div className='rounded-2xl border border-border/60 bg-card/80 p-2 shadow-sm'>
+            <div className='rounded-[2rem] border border-primary/10 bg-white/90 p-3 shadow-soft backdrop-blur-sm'>
+              <div className='mb-3 rounded-[1.5rem] bg-gradient-to-r from-primary/10 via-violet-50 to-emerald-50 p-4'>
+                <div className='flex items-start gap-3'>
+                  <div className='rounded-2xl bg-white p-3 shadow-sm'>
+                    <Icon className='h-5 w-5 text-primary' />
+                  </div>
+                  <div>
+                    <p className='text-xs font-semibold uppercase tracking-[0.22em] text-primary/80'>{cue.label}</p>
+                    <h3 className='mt-1 text-xl font-semibold text-foreground'>{meta.title}</h3>
+                    <p className='mt-1 text-sm text-muted-foreground'>{meta.subtitle}</p>
+                  </div>
+                </div>
+              </div>
               {stepKey === 'modelo' && (
                 <div className='space-y-3 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Cuál es el modelo del equipo?</Label>
@@ -619,15 +816,13 @@ export function QuotationWizard({
                     {gbOptions.map((value) => {
                       const option = String(value)
                       return (
-                        <Button
+                        <WizardChoiceCard
                           key={option}
-                          type='button'
-                          variant={gb === option ? 'default' : 'outline'}
-                          className='rounded-xl'
+                          title={value === 1024 ? '1 TB' : `${value} GB`}
+                          description='Ajusta el valor base según capacidad instalada.'
+                          active={gb === option}
                           onClick={() => setGb(option)}
-                        >
-                          {value === 1024 ? '1TB' : `${value}GB`}
-                        </Button>
+                        />
                       )
                     })}
                   </div>
@@ -652,8 +847,8 @@ export function QuotationWizard({
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Face ID funciona correctamente?</Label>
                   <div className='grid grid-cols-2 gap-2'>
-                    <Button type='button' variant={faceIdFunciona === true ? 'default' : 'outline'} onClick={() => setFaceIdFunciona(true)}>Sí</Button>
-                    <Button type='button' variant={faceIdFunciona === false ? 'destructive' : 'outline'} onClick={() => setFaceIdFunciona(false)}>No</Button>
+                    <WizardChoiceCard title='Sí funciona' description='Mantiene valor biométrico del equipo.' active={faceIdFunciona === true} onClick={() => setFaceIdFunciona(true)} />
+                    <WizardChoiceCard title='No funciona' description='Aplica descuento por falla de Face ID.' active={faceIdFunciona === false} tone='danger' onClick={() => setFaceIdFunciona(false)} />
                   </div>
                 </div>
               )}
@@ -662,8 +857,8 @@ export function QuotationWizard({
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Pantalla funciona y está en buen estado?</Label>
                   <div className='grid grid-cols-2 gap-2'>
-                    <Button type='button' variant={pantallaFunciona === true ? 'default' : 'outline'} onClick={() => setPantallaFunciona(true)}>Sí</Button>
-                    <Button type='button' variant={pantallaFunciona === false ? 'destructive' : 'outline'} onClick={() => setPantallaFunciona(false)}>No</Button>
+                    <WizardChoiceCard title='Sí, está bien' description='Sin deducción directa por display/touch.' active={pantallaFunciona === true} onClick={() => setPantallaFunciona(true)} />
+                    <WizardChoiceCard title='No, tiene falla' description='Descuenta por pantalla rota o con problemas.' active={pantallaFunciona === false} tone='danger' onClick={() => setPantallaFunciona(false)} />
                   </div>
                 </div>
               )}
@@ -672,8 +867,8 @@ export function QuotationWizard({
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Tiene historial de pieza cambiada?</Label>
                   <div className='grid grid-cols-2 gap-2'>
-                    <Button type='button' variant={historialPiezaCambiada === true ? 'default' : 'outline'} onClick={() => setHistorialPiezaCambiada(true)}>Sí</Button>
-                    <Button type='button' variant={historialPiezaCambiada === false ? 'secondary' : 'outline'} onClick={() => setHistorialPiezaCambiada(false)}>No</Button>
+                    <WizardChoiceCard title='Sí tiene historial' description='Puede requerir revisión adicional del equipo.' active={historialPiezaCambiada === true} tone='danger' onClick={() => setHistorialPiezaCambiada(true)} />
+                    <WizardChoiceCard title='No tiene historial' description='Equipo sin piezas reportadas como cambiadas.' active={historialPiezaCambiada === false} onClick={() => setHistorialPiezaCambiada(false)} />
                   </div>
                 </div>
               )}
@@ -682,8 +877,8 @@ export function QuotationWizard({
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Tiene pantalla cambiada?</Label>
                   <div className='grid grid-cols-2 gap-2'>
-                    <Button type='button' variant={pantallaCambiada === true ? 'default' : 'outline'} onClick={() => setPantallaCambiada(true)}>Sí</Button>
-                    <Button type='button' variant={pantallaCambiada === false ? 'secondary' : 'outline'} onClick={() => setPantallaCambiada(false)}>No</Button>
+                    <WizardChoiceCard title='Sí fue cambiada' description='Puede afectar valor y percepción del equipo.' active={pantallaCambiada === true} tone='danger' onClick={() => setPantallaCambiada(true)} />
+                    <WizardChoiceCard title='No ha sido cambiada' description='Se mantiene como pantalla original reportada.' active={pantallaCambiada === false} onClick={() => setPantallaCambiada(false)} />
                   </div>
                 </div>
               )}
@@ -705,15 +900,54 @@ export function QuotationWizard({
                 <div className='space-y-2 rounded-xl border border-border/60 bg-secondary/20 p-3 backdrop-blur-sm'>
                   <Label>¿Posee caja original?</Label>
                   <div className='grid grid-cols-2 gap-2'>
-                    <Button type='button' variant={cajaOriginal === true ? 'default' : 'outline'} onClick={() => setCajaOriginal(true)}>Sí</Button>
-                    <Button type='button' variant={cajaOriginal === false ? 'secondary' : 'outline'} onClick={() => setCajaOriginal(false)}>No</Button>
+                    <WizardChoiceCard title='Sí posee caja' description='Puede mejorar la percepción y precio final.' active={cajaOriginal === true} onClick={() => setCajaOriginal(true)} />
+                    <WizardChoiceCard title='No posee caja' description='Se registra para el ajuste final.' active={cajaOriginal === false} tone='danger' onClick={() => setCajaOriginal(false)} />
                   </div>
                 </div>
               )}
             </div>
           </div>
 
-          <div className={cn('order-1 rounded-xl border border-border/60 bg-gradient-to-b p-2 md:order-2 md:p-3', meta.imageTheme)}>
+          <div className={cn('order-1 rounded-[2rem] border border-border/60 bg-gradient-to-b p-3 md:order-2 md:p-4 xl:sticky xl:top-4 xl:self-start', meta.imageTheme)}>
+            <div className='mb-3 rounded-[1.5rem] border border-white/60 bg-white/70 p-4 shadow-sm backdrop-blur-md'>
+              <div className='flex items-center justify-between gap-3'>
+                <div>
+                  <p className='text-[11px] font-semibold uppercase tracking-[0.18em] text-primary'>Resumen en vivo</p>
+                  <p className='mt-1 text-lg font-semibold text-foreground'>${apiResult.receivePrice.toFixed(2)}</p>
+                </div>
+                <div className='rounded-2xl bg-emerald-50 px-3 py-2 text-right'>
+                  <p className='text-[11px] font-semibold uppercase tracking-wide text-emerald-700'>Score</p>
+                  <p className='text-base font-bold text-emerald-800'>{apiResult.score}/10</p>
+                </div>
+              </div>
+              <div className='mt-3 flex flex-wrap gap-2'>
+                {insightPills.map((item) => (
+                  <span key={item} className='rounded-full bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-700'>{item}</span>
+                ))}
+              </div>
+              <div className='mt-4 space-y-2'>
+                {stepOrder.map((item, index) => {
+                  const isCurrent = item === stepKey
+                  const label = getStepValueSummary(item, {
+                    modelo,
+                    gb,
+                    bateria,
+                    faceIdFunciona,
+                    pantallaFunciona,
+                    historialPiezaCambiada,
+                    pantallaCambiada,
+                    detallesFisicos,
+                    cajaOriginal,
+                  })
+                  return (
+                    <div key={item} className={cn('flex items-center justify-between rounded-2xl px-3 py-2 text-xs', isCurrent ? 'bg-primary/10 text-primary' : 'bg-white/80 text-slate-600')}>
+                      <span className='font-semibold'>{index + 1}. {stepMeta[item].title}</span>
+                      <span className='max-w-[48%] truncate text-right'>{label}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
             <p className='mb-1 text-[11px] text-muted-foreground md:hidden'>Desliza para cambiar</p>
             <div
               className={cn(
@@ -734,19 +968,33 @@ export function QuotationWizard({
             >
               <div className='pointer-events-none absolute inset-0 z-10 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.45),transparent_55%)]' />
               <Image
-                key={`${stepKey}-${imageSrc}`}
-                src={imageSrc}
+                key={`${stepKey}-${resolvedImageAsset.resolvedPath}-${imageLoadFailures[resolvedImageAsset.resolvedPath] ? 'fallback' : 'source'}`}
+                src={resolvedImageAsset.imageSrc}
                 alt={`Ilustración ${stepKey}`}
                 fill
                 className='animate-in fade-in zoom-in-95 duration-500 object-cover'
                 sizes='(max-width: 768px) 100vw, 40vw'
                 priority
                 onError={() => {
-                  setImageSrc(`/quotation-wizard/_generic/${stepKey}.svg`)
+                  setImageLoadFailures((prev) => {
+                    if (prev[resolvedImageAsset.resolvedPath]) return prev
+                    return {
+                      ...prev,
+                      [resolvedImageAsset.resolvedPath]: true,
+                    }
+                  })
                 }}
               />
             </div>
-            <div className='mt-2 rounded-xl border border-white/45 bg-black/20 p-2 shadow-sm backdrop-blur-md'>
+            <div className='mt-2 flex flex-wrap items-center gap-2'>
+              <span className={cn('rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide', imageSourceBadge.tone)}>
+                {imageSourceBadge.label}
+              </span>
+              <span className='text-[10px] text-muted-foreground break-all'>
+                {resolvedImageAsset.imageSrc}
+              </span>
+            </div>
+            <div className='mt-3 rounded-[1.5rem] border border-white/45 bg-black/20 p-3 shadow-sm backdrop-blur-md'>
               <div className='flex items-start justify-between gap-2'>
                 <div className='min-w-0'>
                   <div className='flex items-center gap-1.5'>
@@ -759,18 +1007,18 @@ export function QuotationWizard({
               </div>
               <p className='mt-1 text-[11px] text-white/80'>Referencia: {modelo || 'equipo'}.</p>
             </div>
-            <div className='mt-2 rounded-xl border border-emerald-200 bg-emerald-50/95 p-3 shadow-sm'>
+            <div className='mt-3 rounded-[1.5rem] border border-emerald-200 bg-emerald-50/95 p-4 shadow-sm'>
               <p className='text-[11px] font-semibold uppercase tracking-wide text-emerald-800'>Cotización en vivo</p>
               {modelo ? (
                 <div className='mt-2 space-y-1 text-xs text-emerald-950'>
                   <p><span className='font-semibold'>Venta referencia:</span> ${liveDraft.salePrice.toFixed(2)}</p>
-                  <p><span className='font-semibold'>Base 10/10:</span> ${liveDraft.result.perfectReceive.toFixed(2)}</p>
-                  <p><span className='font-semibold'>Descuentos:</span> -${liveDraft.result.totalDeduction.toFixed(2)}</p>
-                  <p className='text-sm font-bold text-emerald-700'>Recibe aprox.: ${liveDraft.result.receivePrice.toFixed(2)}</p>
-                  <p><span className='font-semibold'>Puntaje:</span> {liveDraft.result.score}/10</p>
-                  {liveDraft.result.breakdown.length > 0 && (
+                  <p><span className='font-semibold'>Base 10/10:</span> ${apiResult.perfectReceive.toFixed(2)}</p>
+                  <p><span className='font-semibold'>Descuentos:</span> -${apiResult.totalDeduction.toFixed(2)}</p>
+                  <p className='text-sm font-bold text-emerald-700'>Recibe aprox.: ${apiResult.receivePrice.toFixed(2)}</p>
+                  <p><span className='font-semibold'>Puntaje:</span> {apiResult.score}/10</p>
+                  {apiResult.breakdown.length > 0 && (
                     <div className='rounded-lg border border-emerald-200 bg-white/80 p-2 text-[11px] text-emerald-900'>
-                      {liveDraft.result.breakdown.map((item, index) => (
+                      {apiResult.breakdown.map((item, index) => (
                         <p key={`${item.question_key}-${index}`}>{item.notes || item.question_key}: -${item.deduction_amount.toFixed(2)}</p>
                       ))}
                     </div>
@@ -779,6 +1027,30 @@ export function QuotationWizard({
                 </div>
               ) : (
                 <p className='mt-2 text-xs text-emerald-900'>Selecciona un modelo para activar la estimación en vivo.</p>
+              )}
+
+              {stepApiState[stepKey].loading && (
+                <div className='mt-3 rounded-lg border border-sky-200 bg-sky-50 p-2 text-[11px] text-sky-800'>
+                  Calculando cotización desde API para este paso...
+                </div>
+              )}
+
+              {stepApiState[stepKey].error && (
+                <div className='mt-3 rounded-lg border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-800'>
+                  <p className='font-semibold'>No se pudo calcular este paso.</p>
+                  <p>{stepApiState[stepKey].error}</p>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='mt-2 h-7 rounded-lg border-rose-300 bg-white text-rose-700 hover:bg-rose-100'
+                    onClick={() => {
+                      void runStepCalculation(stepKey, step)
+                    }}
+                  >
+                    Reintentar cálculo API
+                  </Button>
+                </div>
               )}
             </div>
           </div>
@@ -792,16 +1064,16 @@ export function QuotationWizard({
               : ''
           )}
         >
-          <Button type='button' variant='outline' className='rounded-xl w-full sm:w-auto' disabled={step === 0} onClick={goPrev}>
+          <Button data-testid='wizard-prev-button' type='button' variant='outline' className='rounded-xl w-full sm:w-auto' disabled={step === 0} onClick={goPrev}>
             Anterior
           </Button>
           {step < stepOrder.length - 1 ? (
-            <Button type='button' className='rounded-xl w-full sm:w-auto' disabled={!canGoNext} onClick={goNext}>
-              Siguiente
+            <Button data-testid='wizard-next-button' type='button' className='rounded-xl w-full sm:w-auto' disabled={!canGoNext || stepApiState[stepKey].loading} onClick={() => { void goNext() }}>
+              {stepApiState[stepKey].loading ? 'Calculando...' : 'Siguiente'}
             </Button>
           ) : (
-            <Button type='button' className='rounded-xl w-full sm:w-auto' disabled={!canGoNext} onClick={handleFinish}>
-              Aplicar al cálculo
+            <Button data-testid='wizard-apply-button' type='button' className='rounded-xl w-full sm:w-auto' disabled={!canGoNext || stepApiState[stepKey].loading} onClick={() => { void handleFinish() }}>
+              {stepApiState[stepKey].loading ? 'Calculando...' : 'Aplicar al cálculo'}
             </Button>
           )}
         </div>
@@ -809,7 +1081,7 @@ export function QuotationWizard({
     </div>
   )
 
-  if (mobileFullscreen && mounted) {
+  if (mobileFullscreen && isClient) {
     return createPortal(content, document.body)
   }
 

@@ -87,15 +87,21 @@ export function parseSocialQuotationText(input: string): ParsedSocialQuotation {
   const gbRaw = extractByLabel(cleanLines, ['capacidad de memoria', 'capacidad', 'memoria', '(gb)', 'gb'])
   const gbMatch = (gbRaw || text).match(/(\d{2,4})\s*(gb|tb)/i)
   if (gbMatch) {
-    const value = Number.parseInt(gbMatch[1], 10)
-    fields.gb = gbMatch[2].toLowerCase() === 'tb' ? value * 1024 : value
+    const [, rawValue, unit] = gbMatch
+    if (rawValue && unit) {
+      const value = Number.parseInt(rawValue, 10)
+      fields.gb = unit.toLowerCase() === 'tb' ? value * 1024 : value
+    }
   }
 
   const batteryRaw = extractByLabel(cleanLines, ['porcentaje de bateria', 'porcentaje de batería', 'bateria', 'batería'])
   const batteryMatch = (batteryRaw || text).match(/(\d{1,3})\s*%/)
   if (batteryMatch) {
-    const value = Number.parseInt(batteryMatch[1], 10)
-    if (value >= 0 && value <= 100) fields.bateria = value
+    const [, rawValue] = batteryMatch
+    if (rawValue) {
+      const value = Number.parseInt(rawValue, 10)
+      if (value >= 0 && value <= 100) fields.bateria = value
+    }
   }
 
   const faceRaw = extractByLabel(cleanLines, ['face id en funcionamiento', 'face id'])

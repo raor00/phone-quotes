@@ -1,0 +1,29 @@
+<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+  <!-- Product Selection Icon -->
+  <defs>
+    <linearGradient id="gradient1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#4F46E5;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#7C3AAD;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <rect width="400" height="300" fill="url(#gradient1)"/>
+  
+  <!-- Product box -->
+  <rect x="100" y="80" width="200" height="140" rx="10" fill="white" opacity="0.9"/>
+  
+  <!-- Product image placeholder -->
+  <rect x="150" y="110" width="100" height="80" rx="5" fill="#E5E7EB"/>
+  
+  <!-- Product details -->
+  <rect x="120" y="210" width="160" height="20" rx="5" fill="#9CA3AF"/>
+  <rect x="120" y="240" width="100" height="15" rx="5" fill="#D1D5DB"/>
+  
+  <!-- Check mark -->
+  <circle cx="320" cy="50" r="20" fill="white" opacity="0.3"/>
+  <circle cx="320" cy="50" r="15" fill="#10B981"/>
+  <path d="M310 50 L315 55 L330 40" stroke="white" stroke-width="3" fill="none"/>
+  
+  <text x="200" y="280" text-anchor="middle" fill="white" font-size="18" font-weight="bold">1</text>
+  <text x="200" y="310" text-anchor="middle" fill="white" font-size="14">Product Selection</text>
+</svg>

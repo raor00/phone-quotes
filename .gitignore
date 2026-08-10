@@ -1,5 +1,6 @@
 .next/
 node_modules/
+.atl/
 .DS_Store
 .env
 .env.*
@@ -10,3 +11,6 @@ pnpm-debug.log*
 coverage/
 dist/
 tsconfig.tsbuildinfo
+playwright/.auth/
+playwright-report/
+test-results/
